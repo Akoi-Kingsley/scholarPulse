@@ -123,12 +123,12 @@ XML;
         }
     }
 
-    public function test_ai_tutor_injects_syllabus_topics_books_and_truncated_outline_into_gemini_context(): void
+    public function test_ai_tutor_injects_syllabus_topics_books_and_12000_char_outline_with_system_instruction(): void
     {
         config(['services.gemini.key' => 'fake-gemini-key']);
 
         [$user, , $course] = $this->createStudentWithCourse('CSC 319', 'Data Structures & Algorithms');
-        $longOutline = str_repeat('UNIQUE_SYLLABUS_MARKER ', 400).'TAIL_BEYOND_6000_CHARS_SENTINEL';
+        $longOutline = str_repeat('UNIQUE_SYLLABUS_MARKER ', 600).'TAIL_BEYOND_12000_CHARS_SENTINEL';
 
         $course->update([
             'outline_raw_text' => $longOutline,
@@ -148,7 +148,7 @@ XML;
                     [
                         'content' => [
                             'parts' => [
-                                ['text' => "- **AVL Invariant:** Balance factor stays in `{-1, 0, +1}`.\n- **LR Rotation:** Left-rotate child, then right-rotate parent."],
+                                ['text' => "1. **AVL Invariant:** Balance factor stays in `{-1, 0, +1}`.\n2. **LR Rotation:** Left-rotate child, then right-rotate parent."],
                             ],
                         ],
                     ],
@@ -167,25 +167,52 @@ XML;
             ->assertJsonPath('provider', 'gemini');
 
         Http::assertSent(function (HttpClientRequest $req) {
+            $data = $req->data();
             $body = $req->body();
+            $sysText = (string) ($data['systemInstruction']['parts'][0]['text'] ?? '');
 
-            return str_contains($body, 'OFFICIAL COURSE SYLLABUS CONTEXT')
+            return str_contains($sysText, 'rigorous, authoritative university lecturer')
+                && str_contains($sysText, 'CSC 319')
+                && ($data['generationConfig']['temperature'] ?? null) === 0.3
+                && str_contains($body, 'OFFICIAL COURSE SYLLABUS')
                 && str_contains($body, 'AVL Trees and Rotations')
                 && str_contains($body, 'Introduction to Algorithms by Cormen et al.')
                 && str_contains($body, 'UNIQUE_SYLLABUS_MARKER')
-                && ! str_contains($body, 'TAIL_BEYOND_6000_CHARS_SENTINEL');
+                && ! str_contains($body, 'TAIL_BEYOND_12000_CHARS_SENTINEL');
         });
     }
 
-    public function test_five_question_syllabus_quiz_endpoint_works_offline_with_mcq_and_problem_mix_and_scores_cleanly(): void
+    public function test_five_question_syllabus_quiz_uses_strict_gemini_json_and_scores_cleanly(): void
     {
-        config(['services.gemini.key' => '']);
+        config(['services.gemini.key' => 'fake-gemini-key']);
 
         [$user, , $course] = $this->createStudentWithCourse('CSC 319', 'Data Structures & Algorithms');
         $course->update([
             'outline_raw_text' => "Week 1: Big-O Notation\nWeek 2: AVL Trees and Rotations",
             'extracted_topics' => ['Big-O Notation', 'AVL Trees and Rotations'],
             'recommended_books' => ['Introduction to Algorithms (CLRS)'],
+        ]);
+
+        $quizPayload = json_encode([
+            'questions' => [
+                ['id' => 1, 'type' => 'mcq', 'question' => 'Why do AVL trees enforce a balance factor?', 'options' => ['Keep height O(log n)', 'Avoid pointers', 'Sort in O(1)', 'Eliminate recursion'], 'correct_index' => 0, 'correct_answer' => 'Keep height O(log n)', 'explanation' => 'Bounding height keeps search O(log n).'],
+                ['id' => 2, 'type' => 'mcq', 'question' => 'What is the valid balance factor range in an AVL tree?', 'options' => ['{-2, 0, +2}', '{-1, 0, +1}', '{0, 1}', '{-1, 1}'], 'correct_index' => 1, 'correct_answer' => '{-1, 0, +1}', 'explanation' => 'AVL requires |h(L) - h(R)| <= 1.'],
+                ['id' => 3, 'type' => 'mcq', 'question' => 'Which traversal prints BST keys in sorted order?', 'options' => ['Pre-order', 'In-order', 'Post-order', 'BFS'], 'correct_index' => 1, 'correct_answer' => 'In-order', 'explanation' => 'Left-Root-Right visits keys ascending.'],
+                ['id' => 4, 'type' => 'problem', 'question' => 'Insert 30, 10, 20 into an empty AVL tree. Which key becomes the root?', 'options' => ['30', '10', '20', 'None'], 'correct_index' => 2, 'correct_answer' => '20', 'explanation' => 'LR double rotation promotes 20 to the root.'],
+                ['id' => 5, 'type' => 'problem', 'question' => 'Derive the worst-case height of an AVL tree with n nodes.', 'options' => ['O(n)', 'O(log n)', 'O(sqrt(n))', 'O(1)'], 'correct_index' => 1, 'correct_answer' => 'O(log n)', 'explanation' => 'Fibonacci lower bound proves h < 1.44 log2(n+2).'],
+            ],
+        ]);
+
+        Http::fake([
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent*' => Http::response([
+                'candidates' => [
+                    [
+                        'content' => [
+                            'parts' => [['text' => $quizPayload]],
+                        ],
+                    ],
+                ],
+            ], 200),
         ]);
 
         $quizRes = $this->actingAs($user)
@@ -196,9 +223,18 @@ XML;
             ]);
 
         $quizRes->assertOk()
-            ->assertJsonPath('provider', 'zero-config')
+            ->assertJsonPath('provider', 'gemini')
             ->assertJsonPath('syllabus_grounded', true)
             ->assertJsonCount(5, 'questions');
+
+        Http::assertSent(function (HttpClientRequest $req) {
+            $data = $req->data();
+
+            return ($data['generationConfig']['responseMimeType'] ?? null) === 'application/json'
+                && ($data['generationConfig']['temperature'] ?? null) === 0.3
+                && isset($data['systemInstruction']['parts'][0]['text'])
+                && str_contains($req->body(), 'AVL Trees and Rotations');
+        });
 
         $questions = $quizRes->json('questions');
         $types = collect($questions)->pluck('type')->all();
@@ -226,6 +262,65 @@ XML;
             ->assertJsonPath('correct_count', 4)
             ->assertJsonPath('total_questions', 5)
             ->assertJsonPath('score_percent', 80);
+    }
+
+    public function test_ai_tutor_handles_unextractable_outline_and_gemini_429_rate_limit_gracefully(): void
+    {
+        config(['services.gemini.key' => 'fake-gemini-key']);
+
+        [$user, , $course] = $this->createStudentWithCourse('CSC 319', 'Data Structures');
+
+        // 1. Uploaded file with no extractable text returns clear 422 instead of letting AI guess
+        $course->update([
+            'outline_path' => 'outlines/scanned-image-only.pdf',
+            'outline_raw_text' => '',
+            'extracted_topics' => [],
+        ]);
+
+        $this->actingAs($user)
+            ->postJson(route('ai-tutor.ask'), [
+                'course_id' => $course->id,
+                'topic_title' => 'Data Structures',
+                'prompt' => 'Explain Week 2.',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error_code', 'outline_unextractable');
+
+        // 2. Upstream Gemini HTTP 429 returns friendly 429 cooldown payload (never 500)
+        $course->update(['outline_path' => null]);
+
+        Http::fake([
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent*' => Http::response(
+                ['error' => ['message' => 'Resource exhausted']],
+                429,
+                ['Retry-After' => '25']
+            ),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson(route('ai-tutor.ask'), [
+                'course_id' => $course->id,
+                'topic_title' => 'Data Structures',
+                'prompt' => 'Explain hash collisions.',
+            ])
+            ->assertStatus(429)
+            ->assertJsonPath('error_code', 'gemini_rate_limited')
+            ->assertJsonPath('retry_after', 25);
+    }
+
+    public function test_dashboard_renders_grade_target_predictor_and_mobile_safe_layout(): void
+    {
+        [$user] = $this->createStudentWithCourse('CSC 319', 'Data Structures & Algorithms');
+
+        $this->actingAs($user)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('overflow-x-hidden')
+            ->assertSee('Grade &amp; Target Predictor', false)
+            ->assertSee('UCC 4.0 GPA')
+            ->assertSee('KNUST CWA (%)')
+            ->assertSee('First Class')
+            ->assertSee('2nd Class Upper');
     }
 
     public function test_ai_tutor_resources_and_academics_views_render_docx_labels_and_syllabus_quiz_controls(): void

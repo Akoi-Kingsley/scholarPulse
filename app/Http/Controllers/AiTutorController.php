@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\AiTutorException;
 use App\Models\AiTutorSession;
 use App\Models\Course;
 use App\Services\AiTutorService;
@@ -46,6 +47,9 @@ class AiTutorController extends Controller
                 ? array_values(array_filter(array_map('strval', $course->recommended_books), fn (string $b) => trim($b) !== ''))
                 : [];
 
+            $hasOutlineText = trim((string) $course->outline_raw_text) !== '';
+            $outlineUnextractable = ! empty($course->outline_path) && ! $hasOutlineText && empty($extractedTopics);
+
             return [
                 'id' => $course->id,
                 'code' => $course->code,
@@ -54,6 +58,7 @@ class AiTutorController extends Controller
                 'is_current' => (bool) $course->academicTerm->is_current,
                 'topics' => $topics,
                 'has_outline' => $course->hasOutline(),
+                'outline_unextractable' => $outlineUnextractable,
                 'extracted_topics' => $extractedTopics,
                 'recommended_books' => $recommendedBooks,
             ];
@@ -103,14 +108,18 @@ class AiTutorController extends Controller
         $history = is_array($session?->messages_json) ? $session->messages_json : [];
         $syllabusContext = $this->buildSyllabusContext($course);
 
-        $result = $this->aiTutorService->generateTutorReply(
-            $course?->code ?? 'GENERAL',
-            $course?->title ?? 'University Course',
-            $topicTitle,
-            $prompt,
-            $history,
-            $syllabusContext
-        );
+        try {
+            $result = $this->aiTutorService->generateTutorReply(
+                $course?->code ?? 'GENERAL',
+                $course?->title ?? 'University Course',
+                $topicTitle,
+                $prompt,
+                $history,
+                $syllabusContext
+            );
+        } catch (AiTutorException $e) {
+            return $this->aiErrorResponse($e);
+        }
 
         $history[] = ['role' => 'user', 'content' => $prompt, 'timestamp' => now()->format('g:i A')];
         $history[] = ['role' => 'assistant', 'content' => $result['reply'], 'timestamp' => now()->format('g:i A')];
@@ -156,14 +165,18 @@ class AiTutorController extends Controller
         $variant = (int) ($validated['variant'] ?? 0);
         $syllabusContext = $this->buildSyllabusContext($course);
 
-        $result = $this->aiTutorService->generateQuizDrill(
-            $course?->code ?? 'GENERAL',
-            $course?->title ?? 'University Course',
-            $topicTitle,
-            $variant,
-            true,
-            $syllabusContext
-        );
+        try {
+            $result = $this->aiTutorService->generateQuizDrill(
+                $course?->code ?? 'GENERAL',
+                $course?->title ?? 'University Course',
+                $topicTitle,
+                $variant,
+                true,
+                $syllabusContext
+            );
+        } catch (AiTutorException $e) {
+            return $this->aiErrorResponse($e);
+        }
 
         $session = $user->aiTutorSessions()->create([
             'course_id' => $course?->id,
@@ -256,12 +269,16 @@ class AiTutorController extends Controller
         $course = $this->resolveOwnedCourse($user->id, $validated['course_id'] ?? null);
         $topicTitle = trim($validated['topic_title']);
 
-        $diagram = $this->aiTutorService->generateConceptDiagram(
-            $course?->code ?? 'GENERAL',
-            $course?->title ?? 'University Course',
-            $topicTitle,
-            $this->buildSyllabusContext($course)
-        );
+        try {
+            $diagram = $this->aiTutorService->generateConceptDiagram(
+                $course?->code ?? 'GENERAL',
+                $course?->title ?? 'University Course',
+                $topicTitle,
+                $this->buildSyllabusContext($course)
+            );
+        } catch (AiTutorException $e) {
+            return $this->aiErrorResponse($e);
+        }
 
         $session = $user->aiTutorSessions()->create([
             'course_id' => $course?->id,
@@ -293,12 +310,16 @@ class AiTutorController extends Controller
         $course = $this->resolveOwnedCourse($user->id, $validated['course_id'] ?? null);
         $topicTitle = trim($validated['topic_title']);
 
-        $audio = $this->aiTutorService->generateAudioRecap(
-            $course?->code ?? 'GENERAL',
-            $course?->title ?? 'University Course',
-            $topicTitle,
-            $this->buildSyllabusContext($course)
-        );
+        try {
+            $audio = $this->aiTutorService->generateAudioRecap(
+                $course?->code ?? 'GENERAL',
+                $course?->title ?? 'University Course',
+                $topicTitle,
+                $this->buildSyllabusContext($course)
+            );
+        } catch (AiTutorException $e) {
+            return $this->aiErrorResponse($e);
+        }
 
         $session = $user->aiTutorSessions()->create([
             'course_id' => $course?->id,
@@ -346,9 +367,9 @@ class AiTutorController extends Controller
     }
 
     /**
-     * Load a course's uploaded syllabus context (topics, recommended reading, and outline text capped at 6,000 chars).
+     * Load a course's uploaded syllabus context (topics, recommended reading, and outline text capped at 12,000 chars).
      *
-     * @return array{extracted_topics: array<int, string>, recommended_books: array<int, string>, outline_raw_text: string}
+     * @return array{extracted_topics: array<int, string>, recommended_books: array<int, string>, outline_raw_text: string, outline_unextractable: bool}
      */
     protected function buildSyllabusContext(?Course $course): array
     {
@@ -357,20 +378,42 @@ class AiTutorController extends Controller
                 'extracted_topics' => [],
                 'recommended_books' => [],
                 'outline_raw_text' => '',
+                'outline_unextractable' => false,
             ];
         }
 
+        $extractedTopics = is_array($course->extracted_topics)
+            ? array_values(array_filter(array_map('strval', $course->extracted_topics), fn (string $t) => trim($t) !== ''))
+            : [];
+        $recommendedBooks = is_array($course->recommended_books)
+            ? array_values(array_filter(array_map('strval', $course->recommended_books), fn (string $b) => trim($b) !== ''))
+            : [];
+        $rawText = $course->outline_raw_text
+            ? mb_substr(trim((string) $course->outline_raw_text), 0, AiTutorService::MAX_OUTLINE_CONTEXT_CHARS)
+            : '';
+
         return [
-            'extracted_topics' => is_array($course->extracted_topics)
-                ? array_values(array_filter(array_map('strval', $course->extracted_topics), fn (string $t) => trim($t) !== ''))
-                : [],
-            'recommended_books' => is_array($course->recommended_books)
-                ? array_values(array_filter(array_map('strval', $course->recommended_books), fn (string $b) => trim($b) !== ''))
-                : [],
-            'outline_raw_text' => $course->outline_raw_text
-                ? mb_substr(trim((string) $course->outline_raw_text), 0, AiTutorService::MAX_OUTLINE_CONTEXT_CHARS)
-                : '',
+            'extracted_topics' => $extractedTopics,
+            'recommended_books' => $recommendedBooks,
+            'outline_raw_text' => $rawText,
+            'outline_unextractable' => ! empty($course->outline_path) && $rawText === '' && empty($extractedTopics),
         ];
+    }
+
+    protected function aiErrorResponse(AiTutorException $exception): JsonResponse
+    {
+        $payload = [
+            'message' => $exception->getMessage(),
+            'error_code' => $exception->errorCode,
+        ];
+
+        $headers = [];
+        if ($exception->retryAfter !== null) {
+            $payload['retry_after'] = $exception->retryAfter;
+            $headers['Retry-After'] = (string) $exception->retryAfter;
+        }
+
+        return response()->json($payload, $exception->statusCode, $headers);
     }
 
     /**

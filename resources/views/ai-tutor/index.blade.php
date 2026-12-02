@@ -82,7 +82,23 @@
             </button>
         </div>
 
-        <div x-show="errorMsg" x-cloak class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700" x-text="errorMsg"></div>
+        <!-- Missing API Key Banner -->
+        <div x-show="!isLiveGemini" x-cloak class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+            AI Tutor requires a configured <code class="rounded bg-amber-100 px-1 font-mono">GEMINI_API_KEY</code> in your environment to run live Gemini 2.5 Flash tutoring and quizzes.
+        </div>
+
+        <!-- Unextractable Outline Warning Banner -->
+        <div x-show="currentCourse()?.outline_unextractable" x-cloak class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+            The course outline uploaded for <span x-text="currentCourse()?.code"></span> contained no extractable text (for example, a scanned image PDF). Upload a text-based PDF/DOCX or paste your syllabus text under <a href="{{ route('resources.index') }}" class="underline text-[#1B365D]">Resources</a> so the AI Tutor does not guess.
+        </div>
+
+        <!-- Rate-Limit Cooldown Banner -->
+        <div x-show="cooldownSeconds > 0" x-cloak class="flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
+            <span x-text="'Slow down — AI Tutor cooldown active. Ready again in ' + cooldownSeconds + 's.'"></span>
+            <span class="shrink-0 rounded-full bg-amber-200/70 px-2.5 py-0.5 font-bold" x-text="cooldownSeconds + 's'"></span>
+        </div>
+
+        <div x-show="errorMsg && cooldownSeconds === 0" x-cloak class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700" x-text="errorMsg"></div>
 
         <!-- Syllabus Topic Selector Pill Bar & 1-Tap 5-Question Practice Quiz -->
         <div
@@ -399,12 +415,15 @@
             return {
                 courses: config.courses || [],
                 sessions: config.sessions || [],
+                isLiveGemini: Boolean(config.isLiveGemini),
                 selectedCourseId: firstCourse ? String(firstCourse.id) : '',
                 topicTitle: firstTopic,
                 mode: 'tutor',
                 historyOpen: false,
                 loading: false,
                 errorMsg: '',
+                cooldownSeconds: 0,
+                cooldownTimer: null,
                 activeSessionId: null,
                 tutorMessages: [],
                 tutorInput: '',
@@ -503,10 +522,37 @@
                     this.sessions.unshift(session);
                 },
 
+                startCooldown(seconds) {
+                    const secs = Math.max(1, Number(seconds) || 30);
+                    this.cooldownSeconds = secs;
+                    if (this.cooldownTimer) clearInterval(this.cooldownTimer);
+                    this.cooldownTimer = setInterval(() => {
+                        if (this.cooldownSeconds > 1) {
+                            this.cooldownSeconds--;
+                        } else {
+                            this.cooldownSeconds = 0;
+                            clearInterval(this.cooldownTimer);
+                            this.cooldownTimer = null;
+                        }
+                    }, 1000);
+                },
+
+                async parseAiResponse(res) {
+                    let data = {};
+                    try { data = await res.json(); } catch (_) {}
+                    if (!res.ok) {
+                        if (res.status === 429) {
+                            this.startCooldown(data.retry_after || res.headers.get('Retry-After') || 30);
+                        }
+                        throw new Error(data.message || 'AI Tutor request failed. Please try again.');
+                    }
+                    return data;
+                },
+
                 async sendTutorPrompt(text) {
                     const prompt = String(text || '').trim();
                     const topic = String(this.topicTitle || '').trim() || prompt;
-                    if (!prompt || this.loading) return;
+                    if (!prompt || this.loading || this.cooldownSeconds > 0) return;
                     this.mode = 'tutor'; this.loading = true; this.errorMsg = ''; this.tutorInput = '';
                     try {
                         const res = await fetch(config.urls.ask, {
@@ -514,15 +560,14 @@
                             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': config.csrf },
                             body: JSON.stringify({ course_id: this.selectedCourseId ? Number(this.selectedCourseId) : null, topic_title: topic, prompt, session_id: this.activeSessionId }),
                         });
-                        if (!res.ok) throw new Error('Request failed');
-                        const data = await res.json();
+                        const data = await this.parseAiResponse(res);
                         this.tutorMessages = data.session.messages_json || [];
                         this.upsertSession(data.session);
                     } catch (e) { this.errorMsg = e.message; } finally { this.loading = false; }
                 },
 
                 async generateQuiz(variant = 0) {
-                    if (this.loading) return;
+                    if (this.loading || this.cooldownSeconds > 0) return;
                     this.loading = true; this.errorMsg = ''; this.quizVariant = variant; this.quizResult = null; this.quizAnswers = {}; this.quizRevealed = {};
                     try {
                         const res = await fetch(config.urls.quiz, {
@@ -530,8 +575,7 @@
                             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': config.csrf },
                             body: JSON.stringify({ course_id: this.selectedCourseId ? Number(this.selectedCourseId) : null, topic_title: this.topicTitle || 'All Syllabus Topics', variant }),
                         });
-                        if (!res.ok) throw new Error('Request failed');
-                        const data = await res.json();
+                        const data = await this.parseAiResponse(res);
                         this.quizQuestions = data.questions || [];
                         this.quizSyllabusGrounded = Boolean(data.syllabus_grounded);
                         this.quizSessionId = data.session.id;
@@ -608,7 +652,7 @@
                 },
 
                 async generateDiagram() {
-                    if (this.loading) return;
+                    if (this.loading || this.cooldownSeconds > 0) return;
                     this.loading = true; this.errorMsg = ''; this.copiedSummary = false;
                     try {
                         const res = await fetch(config.urls.diagram, {
@@ -616,8 +660,7 @@
                             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': config.csrf },
                             body: JSON.stringify({ course_id: this.selectedCourseId ? Number(this.selectedCourseId) : null, topic_title: this.topicTitle || 'Concept' }),
                         });
-                        if (!res.ok) throw new Error('Request failed');
-                        const data = await res.json();
+                        const data = await this.parseAiResponse(res);
                         this.diagramData = data.diagram; this.upsertSession(data.session);
                     } catch (e) { this.errorMsg = e.message; } finally { this.loading = false; }
                 },
@@ -630,7 +673,7 @@
                 },
 
                 async generateAudio() {
-                    if (this.loading) return;
+                    if (this.loading || this.cooldownSeconds > 0) return;
                     this.stopAudio(); this.loading = true; this.errorMsg = '';
                     try {
                         const res = await fetch(config.urls.audio, {
@@ -638,8 +681,7 @@
                             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': config.csrf },
                             body: JSON.stringify({ course_id: this.selectedCourseId ? Number(this.selectedCourseId) : null, topic_title: this.topicTitle || 'Recap' }),
                         });
-                        if (!res.ok) throw new Error('Request failed');
-                        const data = await res.json();
+                        const data = await this.parseAiResponse(res);
                         this.audioData = data.audio; this.upsertSession(data.session);
                     } catch (e) { this.errorMsg = e.message; } finally { this.loading = false; }
                 },

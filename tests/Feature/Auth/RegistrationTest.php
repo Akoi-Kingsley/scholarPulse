@@ -15,20 +15,21 @@ class RegistrationTest extends TestCase
         $response = $this->get('/register');
 
         $response->assertStatus(200)
-            ->assertSee('Continue with Google')
-            ->assertSee('or create an account with email')
+            ->assertDontSee('Continue with Google')
+            ->assertDontSee('Log in with Google')
             ->assertSee('Full Name')
             ->assertSee('Email Address')
             ->assertSee('Already have an account?')
             ->assertSee(route('login'));
     }
 
-    public function test_login_screen_has_prominent_register_and_google_links(): void
+    public function test_login_screen_renders_standard_email_password_form_without_google_oauth(): void
     {
         $response = $this->get('/login');
 
         $response->assertStatus(200)
-            ->assertSee('Continue with Google')
+            ->assertDontSee('Continue with Google')
+            ->assertDontSee('Log in with Google')
             ->assertSee("Don't have an account?", false)
             ->assertSee('Create a Student Account')
             ->assertSee(route('register'));

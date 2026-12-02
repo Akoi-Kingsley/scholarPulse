@@ -91,6 +91,52 @@ class DashboardController extends Controller
             ->when(! empty($enrolledCodes), fn ($q) => $q->whereIn('normalized_course_code', $enrolledCodes))
             ->count();
 
+        // Prepare active semester courses for the Dashboard Grade & Target Predictor widget
+        $currentTerm = $user->academicTerms()
+            ->where('is_current', true)
+            ->with(['courses' => fn ($q) => $q->where('is_simulated', false)->orderBy('code')])
+            ->first()
+            ?? $user->academicTerms()
+                ->orderByDesc('level')
+                ->orderByDesc('semester')
+                ->with(['courses' => fn ($q) => $q->where('is_simulated', false)->orderBy('code')])
+                ->first();
+
+        $defaultScale = ($user->grading_system === 'cwa' || $user->university_preset === 'knust') ? 'knust' : 'ucc';
+        $defaultCaMax = $defaultScale === 'knust' ? 30 : 40;
+
+        $predictorCourses = $currentTerm
+            ? $currentTerm->courses->map(function (Course $c) use ($defaultCaMax) {
+                $caMax = (int) ($c->ca_max ?: $c->ca_weight ?: $defaultCaMax);
+                if (! in_array($caMax, [30, 40], true)) {
+                    $caMax = $defaultCaMax;
+                }
+                $examMax = 100 - $caMax;
+                $caScore = $c->ca_score !== null ? (float) $c->ca_score : round($caMax * 0.72, 1);
+                $examScore = $c->exam_score !== null
+                    ? (float) $c->exam_score
+                    : ($c->total_score !== null ? max(0.0, min((float) $examMax, (float) $c->total_score - $caScore)) : round($examMax * 0.75, 1));
+
+                return [
+                    'id' => $c->id,
+                    'code' => $c->code,
+                    'title' => $c->title,
+                    'credit_hours' => max(1, (int) $c->credit_hours),
+                    'ca_max' => $caMax,
+                    'ca_score' => $caScore,
+                    'exam_score' => $examScore,
+                    'is_completed' => $c->isCompleted(),
+                ];
+            })->values()->all()
+            : [];
+
+        $predictorPayload = [
+            'default_scale' => $defaultScale,
+            'prior_credits' => (int) ($summary['total_credits_earned'] ?? 0),
+            'prior_score' => $summary['primary_score'] !== null ? (float) $summary['primary_score'] : null,
+            'courses' => $predictorCourses,
+        ];
+
         return view('dashboard', [
             'user' => $user,
             'summary' => $summary,
@@ -103,6 +149,7 @@ class DashboardController extends Controller
             'catchupMilestones' => $catchupMilestones,
             'resourcesCount' => $resourcesCount,
             'discussionsCount' => $discussionsCount,
+            'predictorPayload' => $predictorPayload,
         ]);
     }
 }

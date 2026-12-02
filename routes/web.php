@@ -3,7 +3,6 @@
 use App\Http\Controllers\AcademicRecordController;
 use App\Http\Controllers\AiTutorController;
 use App\Http\Controllers\Auth\DemoAuthController;
-use App\Http\Controllers\Auth\GoogleAuthController;
 use App\Http\Controllers\CourseOutlineController;
 use App\Http\Controllers\CourseResourceController;
 use App\Http\Controllers\CourseSearchController;
@@ -32,11 +31,6 @@ Route::get('/', function () {
 
 Route::get('/demo-login', [DemoAuthController::class, 'login'])->name('demo.login');
 Route::view('/offline', 'offline')->name('offline');
-
-Route::middleware('guest')->group(function () {
-    Route::get('/auth/google/redirect', [GoogleAuthController::class, 'redirect'])->name('auth.google');
-    Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback'])->name('auth.google.callback');
-});
 
 Route::middleware('auth')->group(function () {
     Route::get('/onboarding', [OnboardingController::class, 'show'])->name('onboarding.show');
@@ -129,11 +123,13 @@ Route::middleware(['auth', 'onboarded'])->group(function () {
 
     // Sprint 4: Course-Aware AI Tutor Studio
     Route::get('/ai-tutor', [AiTutorController::class, 'index'])->name('ai-tutor.index');
-    Route::post('/ai-tutor/ask', [AiTutorController::class, 'ask'])->name('ai-tutor.ask');
-    Route::post('/ai-tutor/quiz', [AiTutorController::class, 'generateQuiz'])->name('ai-tutor.quiz');
+    Route::middleware('throttle:ai-tutor')->group(function () {
+        Route::post('/ai-tutor/ask', [AiTutorController::class, 'ask'])->name('ai-tutor.ask');
+        Route::post('/ai-tutor/quiz', [AiTutorController::class, 'generateQuiz'])->name('ai-tutor.quiz');
+        Route::post('/ai-tutor/diagram', [AiTutorController::class, 'generateDiagram'])->name('ai-tutor.diagram');
+        Route::post('/ai-tutor/audio', [AiTutorController::class, 'generateAudio'])->name('ai-tutor.audio');
+    });
     Route::post('/ai-tutor/quiz/{aiTutorSession}/submit', [AiTutorController::class, 'submitQuiz'])->name('ai-tutor.quiz.submit');
-    Route::post('/ai-tutor/diagram', [AiTutorController::class, 'generateDiagram'])->name('ai-tutor.diagram');
-    Route::post('/ai-tutor/audio', [AiTutorController::class, 'generateAudio'])->name('ai-tutor.audio');
     Route::get('/ai-tutor/sessions/{aiTutorSession}', [AiTutorController::class, 'showSession'])->name('ai-tutor.sessions.show');
     Route::delete('/ai-tutor/sessions/{aiTutorSession}', [AiTutorController::class, 'destroySession'])->name('ai-tutor.sessions.destroy');
 });

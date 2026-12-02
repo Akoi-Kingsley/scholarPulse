@@ -4,8 +4,6 @@
         <p class="mt-1 text-xs text-slate-500">Track CGPA/CWA, study plans, and exam countdowns from Level 100 to graduation.</p>
     </div>
 
-    <x-google-auth-button divider-text="or create an account with email" />
-
     <form method="POST" action="{{ route('register') }}" class="space-y-4">
         @csrf
 

@@ -207,8 +207,49 @@ class Sprint4MasterBuildTest extends TestCase
 
     public function test_ai_tutor_studio_all_four_modes_work_and_persist_sessions(): void
     {
-        config(['services.gemini.key' => '']); // Explicitly verify Zero-Config Mode out of the box
+        config(['services.gemini.key' => 'test-gemini-key', 'services.gemini.model' => 'gemini-2.5-flash']);
         [$student, $course] = $this->createStudentWithCourse();
+
+        $quizJson = json_encode([
+            'questions' => [
+                ['id' => 1, 'type' => 'mcq', 'question' => 'Q1 BST invariant?', 'options' => ['Left < Root < Right', 'Random', 'Heap only', 'LIFO'], 'correct_index' => 0, 'correct_answer' => 'Left < Root < Right', 'explanation' => 'BST maintains left < root < right.'],
+                ['id' => 2, 'type' => 'mcq', 'question' => 'Q2 AVL height bound?', 'options' => ['O(n)', 'O(log n)', 'O(n^2)', 'O(1)'], 'correct_index' => 1, 'correct_answer' => 'O(log n)', 'explanation' => 'Balanced AVL tree height is O(log n).'],
+                ['id' => 3, 'type' => 'mcq', 'question' => 'Q3 In-order traversal?', 'options' => ['Reverse', 'Sorted order', 'Level order', 'Post-order'], 'correct_index' => 1, 'correct_answer' => 'Sorted order', 'explanation' => 'In-order visits keys in sorted order.'],
+                ['id' => 4, 'type' => 'problem', 'question' => 'Q4 Insert 30, 10, 20 in AVL?', 'options' => ['LL', 'RR', 'LR double rotation', 'RL'], 'correct_index' => 2, 'correct_answer' => 'LR double rotation', 'explanation' => 'Left-rotate 10 then right-rotate 30.'],
+                ['id' => 5, 'type' => 'problem', 'question' => 'Q5 Solve T(n)=2T(n/2)+n?', 'options' => ['O(n)', 'O(n log n)', 'O(log n)', 'O(n^2)'], 'correct_index' => 1, 'correct_answer' => 'O(n log n)', 'explanation' => 'Master theorem case 2 gives O(n log n).'],
+            ],
+        ]);
+
+        $diagramJson = json_encode([
+            'core_definition' => 'AVL trees self-balance after insertions and deletions.',
+            'key_components' => [
+                ['title' => 'Balance Factor', 'detail' => 'Height(left) - Height(right) in {-1, 0, +1}.'],
+                ['title' => 'Rotations', 'detail' => 'LL, RR, LR, RL local tree re-linking.'],
+                ['title' => 'Complexity', 'detail' => 'Guaranteed O(log n) search and update.'],
+            ],
+            'step_by_step_process' => ['Insert as BST', 'Update heights', 'Compute balance factor', 'Rotate if |bf| > 1'],
+            'real_world_application' => 'In-memory ordered indexes and databases.',
+            'exam_tip' => 'Show balance factors before and after every rotation.',
+        ]);
+
+        $audioJson = json_encode([
+            'headline' => 'CSC 319: AVL Trees — 2-Minute Audio Recap',
+            'estimated_duration' => '2 min listen',
+            'sections' => [
+                ['label' => 'Core Definition', 'text' => 'AVL trees enforce a balance factor between minus one and plus one.'],
+                ['label' => 'Step-by-Step Method', 'text' => 'Insert normally, recompute heights upward, and apply rotations.'],
+                ['label' => 'Common Exam Trap', 'text' => 'Do not confuse Left-Right with Right-Left double rotations.'],
+                ['label' => 'Rapid Recap', 'text' => 'Height stays logarithmic at every step.'],
+            ],
+        ]);
+
+        Http::fake([
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent*' => Http::sequence()
+                ->push(['candidates' => [['content' => ['parts' => [['text' => "1. **Insert 30, 10, 20:** Node 30 has balance factor +2.\n2. **LR Rotation:** Left-rotate 10, then right-rotate 30."]]]]]], 200)
+                ->push(['candidates' => [['content' => ['parts' => [['text' => $quizJson]]]]]], 200)
+                ->push(['candidates' => [['content' => ['parts' => [['text' => $diagramJson]]]]]], 200)
+                ->push(['candidates' => [['content' => ['parts' => [['text' => $audioJson]]]]]], 200),
+        ]);
 
         $this->actingAs($student)
             ->get(route('ai-tutor.index'))
@@ -227,7 +268,7 @@ class Sprint4MasterBuildTest extends TestCase
                 'prompt' => 'Walk through a solved exam question',
             ])
             ->assertOk()
-            ->assertJsonPath('provider', 'zero-config');
+            ->assertJsonPath('provider', 'gemini');
 
         $sessionId = $tutorRes->json('session.id');
         $this->assertDatabaseHas('ai_tutor_sessions', [
@@ -243,7 +284,8 @@ class Sprint4MasterBuildTest extends TestCase
                 'topic_title' => 'Binary Search Trees',
                 'variant' => 0,
             ])
-            ->assertOk();
+            ->assertOk()
+            ->assertJsonPath('provider', 'gemini');
 
         $questions = $quizRes->json('questions');
         $this->assertCount(5, $questions);
@@ -291,33 +333,30 @@ class Sprint4MasterBuildTest extends TestCase
         $this->assertSame(4, $student->aiTutorSessions()->count());
     }
 
-    public function test_ai_tutor_handles_custom_questions_in_offline_mode_and_live_gemini_mode(): void
+    public function test_ai_tutor_reports_missing_api_key_clearly_and_calls_live_gemini_with_system_instruction(): void
     {
         [$student, $course] = $this->createStudentWithCourse();
 
-        // 1. Offline Demo Tutor Mode: shows banner + echoes student's actual custom question (not Week 1 dropdown)
+        // 1. Missing GEMINI_API_KEY returns a clear 503 alert (zero hardcoded dummy fallback)
         config(['services.gemini.key' => '']);
 
         $this->actingAs($student)
             ->get(route('ai-tutor.index'))
             ->assertOk()
             ->assertSee('AI Tutor')
+            ->assertSee('GEMINI_API_KEY')
             ->assertSee('formatMessage(msg.content', false);
 
-        $offlineRes = $this->actingAs($student)
+        $this->actingAs($student)
             ->postJson(route('ai-tutor.ask'), [
                 'course_id' => $course->id,
                 'topic_title' => 'Week 1: Asymptotic Analysis & Big-O Notation',
-                'prompt' => 'How does photosynthesis convert sunlight into glucose?',
+                'prompt' => 'Derive the time complexity of merge sort.',
             ])
-            ->assertOk()
-            ->assertJsonPath('provider', 'zero-config');
+            ->assertStatus(503)
+            ->assertJsonPath('error_code', 'gemini_not_configured');
 
-        $reply = (string) $offlineRes->json('reply');
-        $this->assertStringContainsString('How does photosynthesis convert sunlight into glucose?', $reply);
-        $this->assertStringNotContainsString('Week 1: Asymptotic Analysis & Big-O Notation', $reply);
-
-        // 2. Live Gemini Mode: calls gemini-2.5-flash with student's exact custom question
+        // 2. Live Gemini Mode: calls gemini-2.5-flash with strict systemInstruction and temperature 0.3
         config(['services.gemini.key' => 'test-gemini-key', 'services.gemini.model' => 'gemini-2.5-flash']);
 
         Http::fake([
@@ -326,7 +365,7 @@ class Sprint4MasterBuildTest extends TestCase
                     [
                         'content' => [
                             'parts' => [
-                                ['text' => "### Photosynthesis Explained\n\n**Step 1:** Chlorophyll absorbs light energy."],
+                                ['text' => "### Merge Sort Complexity\n\n**Step 1:** Recurrence is T(n) = 2T(n/2) + O(n), giving O(n log n)."],
                             ],
                         ],
                     ],
@@ -338,18 +377,21 @@ class Sprint4MasterBuildTest extends TestCase
             ->postJson(route('ai-tutor.ask'), [
                 'course_id' => $course->id,
                 'topic_title' => 'Week 1: Asymptotic Analysis & Big-O Notation',
-                'prompt' => 'How does photosynthesis convert sunlight into glucose?',
+                'prompt' => 'Derive the time complexity of merge sort.',
             ])
             ->assertOk()
             ->assertJsonPath('provider', 'gemini');
 
-        $this->assertStringContainsString('Photosynthesis Explained', (string) $liveRes->json('reply'));
+        $this->assertStringContainsString('Merge Sort Complexity', (string) $liveRes->json('reply'));
 
         Http::assertSent(function ($request) {
-            $body = json_encode($request->data());
+            $data = $request->data();
+            $body = json_encode($data);
 
             return str_contains($request->url(), 'gemini-2.5-flash:generateContent?key=test-gemini-key')
-                && str_contains((string) $body, 'How does photosynthesis convert sunlight into glucose?');
+                && isset($data['systemInstruction']['parts'][0]['text'])
+                && ($data['generationConfig']['temperature'] ?? null) === 0.3
+                && str_contains((string) $body, 'Derive the time complexity of merge sort.');
         });
     }
 

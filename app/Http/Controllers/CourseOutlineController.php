@@ -116,6 +116,19 @@ class CourseOutlineController extends Controller
             ? $extractedText."\n\n".$pastedText
             : ($extractedText !== '' ? $extractedText : $pastedText));
 
+        if ($combinedRawText === '') {
+            $msg = 'No readable text could be extracted from that file (it may be a scanned image PDF). Please upload a text-based PDF/DOCX or paste your syllabus text instead.';
+
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => $msg,
+                    'errors' => ['outline_file' => [$msg]],
+                ], 422);
+            }
+
+            return back()->withErrors(['outline_file' => $msg])->withInput();
+        }
+
         $parsed = $this->parserService->parseOutline(
             $combinedRawText,
             CourseResourceFetcherService::normalizeCourseCode($course->code),

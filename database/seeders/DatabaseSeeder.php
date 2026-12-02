@@ -9,7 +9,6 @@ use App\Models\CourseResource;
 use App\Models\Discussion;
 use App\Models\SharedMaterial;
 use App\Models\User;
-use App\Services\AiTutorService;
 use App\Services\GradeCalculationService;
 use App\Services\StudyAnalyticsService;
 use Carbon\Carbon;
@@ -546,8 +545,58 @@ class DatabaseSeeder extends Seeder
         ]);
 
         // Two Saved AI Tutor Sessions (1 Step-by-Step Tutor Thread + 1 Completed Quiz Drill)
-        $aiTutorService = app(AiTutorService::class);
-        $sampleQuiz = $aiTutorService->generateQuizDrill('MAT 301', 'Advanced Calculus I', 'Sequences, Limits & Cauchy Criterion', 0, false);
+        $sampleQuizQuestions = [
+            [
+                'id' => 1,
+                'type' => 'mcq',
+                'type_label' => 'Conceptual MCQ',
+                'question' => 'In MAT 301, which axiom guarantees that every non-empty subset of R bounded above has a least upper bound?',
+                'options' => ['Commutative Axiom', 'Completeness Axiom', 'Triangle Inequality', 'Chain Rule'],
+                'correct_index' => 1,
+                'correct_answer' => 'Completeness Axiom',
+                'explanation' => 'The Completeness Axiom of R guarantees a supremum exists for every non-empty bounded-above set.',
+            ],
+            [
+                'id' => 2,
+                'type' => 'mcq',
+                'type_label' => 'Conceptual MCQ',
+                'question' => 'In R, a sequence converges if and only if it is:',
+                'options' => ['Strictly increasing', 'A Cauchy sequence', 'Unbounded above', 'Alternating in sign'],
+                'correct_index' => 1,
+                'correct_answer' => 'A Cauchy sequence',
+                'explanation' => 'In the complete metric space R, convergence is equivalent to the Cauchy criterion.',
+            ],
+            [
+                'id' => 3,
+                'type' => 'mcq',
+                'type_label' => 'Conceptual MCQ',
+                'question' => 'Every continuous function on a closed and bounded interval [a, b] is:',
+                'options' => ['Constant', 'Linear', 'Uniformly continuous', 'Differentiable everywhere'],
+                'correct_index' => 2,
+                'correct_answer' => 'Uniformly continuous',
+                'explanation' => 'By the Heine-Cantor theorem, continuity on a compact interval implies uniform continuity.',
+            ],
+            [
+                'id' => 4,
+                'type' => 'problem',
+                'type_label' => 'Problem Solving',
+                'question' => 'Evaluate lim(n->inf) (3n^2 + 5n - 1) / (2n^2 + 7).',
+                'options' => ['0', '5/7', '3/2', 'Infinity'],
+                'correct_index' => 2,
+                'correct_answer' => '3/2',
+                'explanation' => 'Divide numerator and denominator by n^2 to get (3 + 5/n - 1/n^2) / (2 + 7/n^2) -> 3/2.',
+            ],
+            [
+                'id' => 5,
+                'type' => 'problem',
+                'type_label' => 'Problem Solving',
+                'question' => 'What does the Bolzano-Weierstrass theorem guarantee for every bounded sequence in R?',
+                'options' => ['The sequence converges', 'It contains a convergent subsequence', 'All terms are rational', 'Its limit is zero'],
+                'correct_index' => 1,
+                'correct_answer' => 'It contains a convergent subsequence',
+                'explanation' => 'Boundedness always guarantees at least one convergent subsequence.',
+            ],
+        ];
 
         AiTutorSession::create([
             'user_id' => $student->id,
@@ -575,7 +624,7 @@ class DatabaseSeeder extends Seeder
             'topic_title' => 'Sequences, Limits & Bolzano-Weierstrass',
             'mode' => 'quiz',
             'messages_json' => [
-                'questions' => $sampleQuiz['questions'],
+                'questions' => $sampleQuizQuestions,
                 'answers' => [1, 1, 2, 2, 0],
             ],
             'last_quiz_score' => 80,

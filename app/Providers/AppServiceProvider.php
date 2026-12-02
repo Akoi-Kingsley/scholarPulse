@@ -2,9 +2,12 @@
 
 namespace App\Providers;
 
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
@@ -27,6 +30,20 @@ class AppServiceProvider extends ServiceProvider
         if (app()->environment('production')) {
             URL::forceScheme('https');
         }
+
+        RateLimiter::for('ai-tutor', function (Request $request) {
+            return Limit::perMinute(10)
+                ->by((string) ($request->user()?->id ?: $request->ip()))
+                ->response(function (Request $request, array $headers) {
+                    $retryAfter = max(1, (int) ($headers['Retry-After'] ?? 30));
+
+                    return response()->json([
+                        'message' => "You're sending AI Tutor requests too quickly. Please wait {$retryAfter} seconds before trying again.",
+                        'error_code' => 'rate_limited',
+                        'retry_after' => $retryAfter,
+                    ], 429, $headers);
+                });
+        });
 
         // Only apply SQLite PRAGMA directives when running on the SQLite driver
         try {

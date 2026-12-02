@@ -13,8 +13,6 @@
         </div>
     @endif
 
-    <x-google-auth-button divider-text="or continue with email" />
-
     <form method="POST" action="{{ route('login') }}" class="space-y-4">
         @csrf
 

@@ -20,7 +20,7 @@
 
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>
-    <body class="font-sans antialiased bg-slate-50 text-slate-900">
+    <body class="font-sans antialiased bg-slate-50 text-slate-900 overflow-x-hidden">
         @php
             $user = auth()->user();
             $activeStreakDays = $user ? $user->active_streak_days : 0;
@@ -88,7 +88,7 @@
             <!-- Minimal Sidebar -->
             <aside
                 :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
-                class="fixed inset-y-0 left-0 z-50 flex w-60 flex-col bg-[#1B365D] text-white transition-transform duration-200 ease-out lg:static lg:translate-x-0"
+                class="fixed inset-y-0 left-0 z-50 flex w-64 max-w-[82vw] flex-col bg-[#1B365D] text-white transition-transform duration-200 ease-out lg:static lg:w-60 lg:max-w-none lg:translate-x-0"
             >
                 <div class="flex h-14 items-center justify-between px-5 border-b border-white/10">
                     <a href="{{ route('dashboard') }}" class="flex items-center">
@@ -151,6 +151,7 @@
                     x-data="{
                         query: '',
                         searchOpen: false,
+                        mobileSearchOpen: false,
                         loading: false,
                         results: { total_count: 0, courses: [], study_plans: [], resources: [], hub: [] },
                         async runSearch() {
@@ -172,21 +173,21 @@
                             }
                         }
                     }"
-                    @keydown.escape.window="searchOpen = false"
+                    @keydown.escape.window="searchOpen = false; mobileSearchOpen = false"
                     class="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur"
                 >
-                    <div class="flex h-14 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+                    <div class="flex min-h-14 items-center justify-between gap-2 px-4 py-2 sm:h-14 sm:gap-3 sm:px-6 sm:py-0 lg:px-8">
                         <!-- Page Title + Mobile Compact Brand Logo -->
-                        <div class="flex items-center gap-2.5 min-w-0">
-                            <button @click="sidebarOpen = true" class="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden" aria-label="Menu">
+                        <div class="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+                            <button @click="sidebarOpen = true" class="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden" aria-label="Menu">
                                 <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
                                 </svg>
                             </button>
-                            <a href="{{ route('dashboard') }}" class="lg:hidden" aria-label="ScholarPulse">
+                            <a href="{{ route('dashboard') }}" class="shrink-0 lg:hidden" aria-label="ScholarPulse">
                                 <x-app-logo :compact="true" />
                             </a>
-                            <div class="min-w-0">
+                            <div class="min-w-0 flex-1 truncate">
                                 @isset($header)
                                     {{ $header }}
                                 @else
@@ -196,10 +197,22 @@
                         </div>
 
                         @if($user)
-                            <div class="flex items-center gap-3 shrink-0">
-                                <!-- Global Course Search -->
+                            <div class="flex shrink-0 items-center gap-2 sm:gap-3">
+                                <!-- Mobile Search Toggle Button (prevents 360px header crowding) -->
                                 @if($user->onboarding_completed)
-                                    <div class="relative w-40 sm:w-64" @click.away="searchOpen = false">
+                                    <button
+                                        type="button"
+                                        @click="mobileSearchOpen = !mobileSearchOpen"
+                                        aria-label="Toggle course search"
+                                        class="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 sm:hidden"
+                                    >
+                                        <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+                                        </svg>
+                                    </button>
+
+                                    <!-- Desktop / Tablet Global Course Search -->
+                                    <div class="relative hidden sm:block sm:w-56 md:w-64" @click.away="searchOpen = false">
                                         <svg class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 shrink-0 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
                                             <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
                                         </svg>
@@ -217,7 +230,7 @@
                                             x-show="searchOpen"
                                             x-cloak
                                             x-transition
-                                            class="absolute right-0 z-50 mt-2 w-80 sm:w-96 max-h-96 overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-lg"
+                                            class="absolute right-0 z-50 mt-2 w-[min(24rem,calc(100vw-2rem))] max-h-96 overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-lg"
                                         >
                                             <template x-if="loading">
                                                 <div class="px-4 py-5 text-center text-xs text-slate-400">Searching...</div>
@@ -296,7 +309,7 @@
                                         x-show="menuOpen"
                                         x-cloak
                                         x-transition
-                                        class="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
+                                        class="absolute right-0 z-50 mt-2 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
                                     >
                                         <!-- Identity + Streak -->
                                         <div class="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
@@ -361,6 +374,50 @@
                             </div>
                         @endif
                     </div>
+
+                    @if($user && $user->onboarding_completed)
+                        <!-- Mobile Expandable Full-Width Search Row -->
+                        <div x-show="mobileSearchOpen" x-cloak x-transition class="border-t border-slate-100 px-4 py-2.5 sm:hidden" @click.away="searchOpen = false">
+                            <div class="relative">
+                                <svg class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 shrink-0 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+                                </svg>
+                                <input
+                                    type="search"
+                                    x-model="query"
+                                    @input.debounce.250ms="runSearch()"
+                                    @focus="if (query.trim()) searchOpen = true"
+                                    placeholder="Search course, plan, or resource..."
+                                    aria-label="Mobile course search"
+                                    class="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#0D9488] focus:bg-white focus:ring-[#0D9488]"
+                                >
+                                <div
+                                    x-show="searchOpen"
+                                    x-cloak
+                                    class="mt-2 max-h-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-lg"
+                                >
+                                    <template x-if="loading">
+                                        <div class="px-4 py-4 text-center text-xs text-slate-400">Searching...</div>
+                                    </template>
+                                    <template x-if="!loading && results.total_count === 0">
+                                        <div class="px-4 py-4 text-center text-xs text-slate-500">No matches</div>
+                                    </template>
+                                    <template x-if="!loading && results.total_count > 0">
+                                        <div class="divide-y divide-slate-100 p-2">
+                                            <template x-for="item in [...results.courses, ...results.study_plans, ...results.resources, ...results.hub]" :key="'m-' + item.url + '-' + item.id">
+                                                <a :href="item.url" class="flex items-center justify-between gap-2 rounded-xl px-3 py-2 hover:bg-slate-50 transition">
+                                                    <div class="min-w-0">
+                                                        <p class="truncate text-xs font-semibold text-[#1B365D]" x-text="item.code + ' · ' + item.title"></p>
+                                                    </div>
+                                                    <span class="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600" x-text="item.badge"></span>
+                                                </a>
+                                            </template>
+                                        </div>
+                                    </template>
+                                </div>
+                            </div>
+                        </div>
+                    @endif
                 </header>
 
                 <!-- Status & Validation Flash Messages -->
@@ -397,16 +454,16 @@
                     aria-label="Mobile Navigation"
                     class="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white md:hidden"
                 >
-                    <div class="grid grid-cols-5">
+                    <div class="grid grid-cols-5 px-1">
                         @foreach($mobileNavItems as $tab)
                             <a
                                 href="{{ route($tab['route']) }}"
-                                class="flex flex-col items-center justify-center gap-0.5 py-2.5 text-[10px] font-semibold transition {{ $tab['active'] ? 'text-[#0D9488]' : 'text-slate-500' }}"
+                                class="flex min-w-0 flex-col items-center justify-center gap-0.5 px-1 py-2.5 text-[10px] font-semibold transition {{ $tab['active'] ? 'text-[#0D9488]' : 'text-slate-500' }}"
                             >
                                 <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="{{ $tab['active'] ? '2' : '1.75' }}">
                                     <path stroke-linecap="round" stroke-linejoin="round" d="{{ $tab['icon'] }}" />
                                 </svg>
-                                <span class="truncate">{{ $tab['label'] }}</span>
+                                <span class="max-w-full truncate">{{ $tab['label'] }}</span>
                             </a>
                         @endforeach
                     </div>
